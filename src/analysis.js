@@ -54,7 +54,7 @@ export function derive(s) {
   const flags = {
     dividend: divYears >= CFG.MIN_DIV_YEARS && (div.avg3 ?? 0) >= CFG.MIN_AVG_DIV,
     upgrade: !!upgrade,
-    blue: cat === "A" && epsPos3 && divYears >= 3 && healthy && (age ?? 0) >= 5,
+    blue: cat === "A" && epsPos3 && divYears >= 3 && healthy && (age ?? 99) >= 5,
     drop: (cat === "A" || cat === "B") && (dropWeek || dropMonth) && healthy,
     zdip: cat === "Z" && (dropWeek || dropMonth),
     risk: cat === "Z",

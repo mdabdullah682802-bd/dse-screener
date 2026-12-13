@@ -34,6 +34,14 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Trust the DSE certificate chain (for direct live prices)
+        run: |
+          mkdir -p android/app/src/main/res/raw android/app/src/main/res/xml
+          cp android-extra/dse_intermediate.pem android/app/src/main/res/raw/dse_intermediate.pem
+          cp android-extra/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
+          sed -i 's#<application#<application android:networkSecurityConfig="@xml/network_security_config"#' android/app/src/main/AndroidManifest.xml
+          grep -n "networkSecurityConfig" android/app/src/main/AndroidManifest.xml
+
       - name: Build debug APK
         working-directory: android
         run: |

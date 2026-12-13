@@ -21,6 +21,7 @@ PREV_FILE = Path(os.environ.get("PREV_FILE", ROOT / "prev" / "stocks.json"))
 MODE = os.environ.get("MODE", "auto").strip().lower()
 SLEEP = float(os.environ.get("REQUEST_SLEEP", "0.5"))
 BD = dt.timezone(dt.timedelta(hours=6))
+DEBUG_CODES = ("GP", "SQURPHARMA", "RENATA", "ACI", "BERGERPBL", "LHBL", "BXPHARMA")
 
 
 # ----------------------------------------------------------------- helpers
@@ -37,6 +38,15 @@ def num(v):
         return None
     m = re.match(r"^-?(\d+\.?\d*|\.\d+)", s)
     return float(m.group(0)) if m else None
+
+
+def first_num(r, keys):
+    """First usable number among several candidate columns."""
+    for k in keys:
+        x = num(r.get(k))
+        if x is not None:
+            return x
+    return None
 
 
 def pos(v):
@@ -87,6 +97,7 @@ def load_prev():
 def live_from_row(r):
     ltp, close, ycp = pos(r.get("LTP")), pos(r.get("CLOSEP")), pos(r.get("YCP"))
     price = ltp or close or ycp
+    # NOTE: the "% CHANGE" column from DSE is an absolute change, so compute percent here
     chg = None
     if price and ycp:
         chg = round((price - ycp) / ycp * 100, 2)
@@ -140,6 +151,11 @@ def process_history(records):
 
 
 # ------------------------------------------------------------ fundamentals
+EPS_KEYS = ("eps_restated", "eps_original", "eps_diluted", "eps_cop_restated", "eps_cop_original", "eps_cop_diluted")
+NAV_KEYS = ("nav_restated", "nav_original", "nav_diluted")
+PE_KEYS = ("pe_restated", "pe_original", "pe_diluted", "pe_cop_restated", "pe_cop_original", "pe_cop_diluted")
+
+
 def process_fin(records):
     seen, out = set(), []
     for r in sorted(records, key=lambda r: year_key(r.get("year")), reverse=True):
@@ -147,20 +163,11 @@ def process_fin(records):
         if not year or year in seen:
             continue
         seen.add(year)
-        eps = num(r.get("eps_restated"))
-        if eps is None:
-            eps = num(r.get("eps_original"))
-        nav = num(r.get("nav_restated"))
-        if nav is None:
-            nav = num(r.get("nav_original"))
-        pe = num(r.get("pe_restated"))
-        if pe is None:
-            pe = num(r.get("pe_original"))
         out.append({
             "year": year,
-            "eps": eps,
-            "nav": nav,
-            "pe": pe,
+            "eps": first_num(r, EPS_KEYS),
+            "nav": first_num(r, NAV_KEYS),
+            "pe": first_num(r, PE_KEYS),
             "profit": num(r.get("profit")),
             "dividendPct": num(r.get("dividend_p")),
             "dividendYield": num(r.get("dividend_yield_p")),
@@ -182,7 +189,7 @@ def dividend_stats(hist):
 
     s = streak(0)
     pending = False
-    if s == 0 and len(hist) > 1 and (hist[0]["eps"] or 0) > 0 and streak(1) > 0:
+    if s == 0 and len(hist) > 1 and (hist[0]["eps"] is None or hist[0]["eps"] > 0) and streak(1) > 0:
         s, pending = streak(1), True
     base = pcts[1:] if pending else pcts
     base_h = hist[1:] if pending else hist
@@ -257,16 +264,16 @@ def main():
     market_date = str(price_df["DATE"].iloc[0])
     missing = [c for c in codes if c not in prices]
     present = [c for c in codes if c in prices]
-    print(f"found on DSE: {len(present)} | not found: {len(missing)} {missing[:15]}")
+    print(f"found on DSE: {len(present)} | not found: {len(missing)} {missing}")
 
-    stocks, failed = {}, []
+    stocks, failed, debug = {}, [], {}
+    fundamentals_at = prev_meta.get("fundamentalsAt")
     if mode == "prices":
         for code in present:
             if code in prev:
                 rec = dict(prev[code])
                 rec.update(live_from_row(prices[code]))
                 stocks[code] = rec
-        fundamentals_at = prev_meta.get("fundamentalsAt")
         if len(stocks) < 0.5 * len(present):
             print("previous data incomplete, switching to full mode")
             mode = "full"
@@ -295,10 +302,20 @@ def main():
                 failed.append(code)
                 if len(failed) <= 8:
                     print(f"[{code}] problem: {' | '.join(errs)}")
-            stocks[code] = build_full(code, live, company, fin, hist, prev.get(code))
+            rec = build_full(code, live, company, fin, hist, prev.get(code))
+            stocks[code] = rec
+            if code in DEBUG_CODES:
+                debug[code] = {
+                    "company_raw": {k: str(v) for k, v in (company or {}).items() if k not in ("basic", "dividend", "other")},
+                    "fin_raw_first_rows": [{k: str(v) for k, v in row.items()} for row in (fin or [])[:3]],
+                    "fin_parsed_first_rows": rec.get("financials", [])[:3],
+                }
             if i % 25 == 0:
                 print(f"  {i}/{len(present)} done")
         fundamentals_at = now.isoformat(timespec="seconds")
+        no_eps = sum(1 for r in stocks.values() if not any(x.get("eps") is not None for x in r.get("financials", [])))
+        no_nav = sum(1 for r in stocks.values() if not any(x.get("nav") is not None for x in r.get("financials", [])))
+        print(f"coverage: no EPS in {no_eps}, no NAV in {no_nav}, out of {len(stocks)}")
         if prev and len(failed) > 0.7 * len(present):
             print("ERROR: more than 70% of companies failed; keeping the previous data unchanged")
             sys.exit(2)
@@ -331,6 +348,8 @@ def main():
     (OUT_DIR / "stocks.json").write_text(
         json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
+    if debug:
+        (OUT_DIR / "debug.json").write_text(json.dumps(debug, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"done: wrote {len(stocks)} companies ({mode}), {len(failed)} had problems")
 
 

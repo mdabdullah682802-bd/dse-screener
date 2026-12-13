@@ -1,5 +1,10 @@
 {
   "appId": "com.mdabdullah.dsescreener",
   "appName": "DSE Screener",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
 }
